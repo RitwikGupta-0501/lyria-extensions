@@ -854,45 +854,214 @@ fn upscale_yt_art(url: Option<&str>) -> Option<String> {
 }
 
 
+fn percent_encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+fn extract_continuation_token(node: &serde_json::Value) -> Option<String> {
+    if let Some(tok) = node["continuations"][0]["nextContinuationData"]["continuation"].as_str() {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(tok) = node["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str() {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(items) = node["contents"].as_array() {
+        for item in items.iter().rev() {
+            if let Some(tok) = item["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str() {
+                let trimmed = tok.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn filter_to_category_name(filter: Option<&str>) -> &'static str {
+    match filter {
+        Some("songs") => "Songs",
+        Some("albums") => "Albums",
+        Some("artists") => "Artists",
+        Some("playlists") => "Playlists",
+        _ => "Results",
+    }
+}
+
+fn parse_music_shelf_items(items: &[serde_json::Value]) -> Vec<SearchItem> {
+    let mut shelf_items = Vec::new();
+    for item in items {
+        if let Some(renderer) = item.get("musicResponsiveListItemRenderer") {
+            let item_type = detect_renderer_type(renderer);
+            match item_type.as_str() {
+                "album" => {
+                    if let Some(album) = parse_search_album_renderer(renderer) {
+                        shelf_items.push(SearchItem::Album(album));
+                    }
+                }
+                "artist" => {
+                    if let Some(artist) = parse_search_artist_renderer(renderer) {
+                        shelf_items.push(SearchItem::Artist(artist));
+                    }
+                }
+                "playlist" => {
+                    if let Some(playlist) = parse_search_playlist_renderer(renderer) {
+                        shelf_items.push(SearchItem::Playlist(playlist));
+                    }
+                }
+                "video" => {
+                    if let Some(track) = parse_search_track_renderer(renderer) {
+                        shelf_items.push(SearchItem::Track(track));
+                    }
+                }
+                "song" => {
+                    if let Some(track) = parse_search_track_renderer(renderer) {
+                        shelf_items.push(SearchItem::Track(track));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    shelf_items
+}
+
 fn do_search_categorized(input: String) -> FnResult<String> {
     let req: SearchQueryInput = serde_json::from_str(&input)?;
-    unsafe { host_log(format!("WASM do_search_categorized for: {} (filter: {:?})", req.query, req.filter))? };
-    
-    let vd = get_visitor_data().unwrap_or_default();
-    
-    let filter_param = match req.filter.as_deref() {
-        Some("songs") => Some("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
-        Some("albums") => Some("EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"),
-        Some("artists") => Some("EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"),
-        Some("playlists") => Some("EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D"),
-        _ => None,
+    let active_continuation = req
+        .continuation_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    unsafe {
+        host_log(format!(
+            "WASM do_search_categorized for: {} (filter: {:?}, continuation: {})",
+            req.query,
+            req.filter,
+            active_continuation.is_some()
+        ))?
     };
 
-    let mut body_json = serde_json::json!({
-        "context": {
-            "client": {
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20250101.01.00",
-                "visitorData": vd
-            }
-        },
-        "query": req.query
-    });
+    let vd = get_visitor_data().unwrap_or_default();
 
-    if let Some(param) = filter_param {
-        body_json["params"] = serde_json::Value::String(param.to_string());
-    }
+    let (url, body_json) = if let Some(ref cont_token) = active_continuation {
+        let encoded = percent_encode_query_value(cont_token);
+        let url = format!(
+            "https://music.youtube.com/youtubei/v1/search?ctoken={}&continuation={}&type=next",
+            encoded, encoded
+        );
+        let body = serde_json::json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20250101.01.00",
+                    "visitorData": vd
+                }
+            },
+            "continuation": cont_token
+        });
+        (url, body)
+    } else {
+        let filter_param = match req.filter.as_deref() {
+            Some("songs") => Some("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
+            Some("albums") => Some("EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"),
+            Some("artists") => Some("EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"),
+            Some("playlists") => Some("EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D"),
+            _ => None,
+        };
+
+        let mut body = serde_json::json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20250101.01.00",
+                    "visitorData": vd
+                }
+            },
+            "query": req.query
+        });
+
+        if let Some(param) = filter_param {
+            body["params"] = serde_json::Value::String(param.to_string());
+        }
+        ("https://music.youtube.com/youtubei/v1/search".to_string(), body)
+    };
 
     let mut headers = HashMap::new();
     headers.insert("Content-Type".to_string(), "application/json".to_string());
     headers.insert("Referer".to_string(), "https://music.youtube.com/".to_string());
     headers.insert("User-Agent".to_string(), "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36".to_string());
 
-    let res = do_http("POST", "https://music.youtube.com/youtubei/v1/search", Some(headers), Some(body_json.to_string()))?;
+    let res = do_http("POST", &url, Some(headers), Some(body_json.to_string()))?;
     let json: serde_json::Value = serde_json::from_str(&res.body).unwrap_or_default();
 
     let mut sections: Vec<SearchCategorySection> = Vec::new();
     let mut continuation_token: Option<String> = None;
+
+    if let Some(shelf_cont) = json["continuationContents"].get("musicShelfContinuation") {
+        let category_name = filter_to_category_name(req.filter.as_deref()).to_string();
+        if let Some(items) = shelf_cont["contents"].as_array() {
+            let shelf_items = parse_music_shelf_items(items);
+            if !shelf_items.is_empty() {
+                sections.push(SearchCategorySection {
+                    category: category_name,
+                    items: shelf_items,
+                });
+            }
+        }
+        continuation_token = extract_continuation_token(shelf_cont);
+        return Ok(serde_json::to_string(&CategorizedSearchResult {
+            sections,
+            continuation_token,
+        })?);
+    }
+
+    if let Some(commands) = json["onResponseReceivedCommands"].as_array() {
+        let mut appended_items = Vec::new();
+        for cmd in commands {
+            if let Some(items) = cmd["appendContinuationItemsAction"]["continuationItems"].as_array() {
+                appended_items.extend(parse_music_shelf_items(items));
+                if continuation_token.is_none() {
+                    for item in items.iter().rev() {
+                        if let Some(tok) = extract_continuation_token(item) {
+                            continuation_token = Some(tok);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !appended_items.is_empty() || continuation_token.is_some() {
+            if !appended_items.is_empty() {
+                sections.push(SearchCategorySection {
+                    category: filter_to_category_name(req.filter.as_deref()).to_string(),
+                    items: appended_items,
+                });
+            }
+            return Ok(serde_json::to_string(&CategorizedSearchResult {
+                sections,
+                continuation_token,
+            })?);
+        }
+    }
 
     let mut item_section_songs: Vec<SearchItem> = Vec::new();
     let mut item_section_albums: Vec<SearchItem> = Vec::new();
@@ -900,7 +1069,8 @@ fn do_search_categorized(input: String) -> FnResult<String> {
     let mut item_section_playlists: Vec<SearchItem> = Vec::new();
     let mut item_section_videos: Vec<SearchItem> = Vec::new();
 
-    if let Some(contents) = json["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"].as_array() {
+    let section_list = &json["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+    if let Some(contents) = section_list["contents"].as_array() {
         for section in contents {
             // 1. Top Result Hero Card
             if let Some(card) = section.get("musicCardShelfRenderer") {
@@ -995,54 +1165,14 @@ fn do_search_categorized(input: String) -> FnResult<String> {
                     "Playlists"
                 } else if raw_title.contains("Video") {
                     "Videos"
-                } else if let Some(filter) = req.filter.as_deref() {
-                    match filter {
-                        "songs" => "Songs",
-                        "albums" => "Albums",
-                        "artists" => "Artists",
-                        "playlists" => "Playlists",
-                        _ => "Results",
-                    }
                 } else {
-                    "Results"
+                    filter_to_category_name(req.filter.as_deref())
                 }.to_string();
 
-                let mut shelf_items = Vec::new();
-                if let Some(items) = shelf["contents"].as_array() {
-                    for item in items {
-                        if let Some(renderer) = item.get("musicResponsiveListItemRenderer") {
-                            let item_type = detect_renderer_type(renderer);
-                            match item_type.as_str() {
-                                "album" => {
-                                    if let Some(album) = parse_search_album_renderer(renderer) {
-                                        shelf_items.push(SearchItem::Album(album));
-                                    }
-                                }
-                                "artist" => {
-                                    if let Some(artist) = parse_search_artist_renderer(renderer) {
-                                        shelf_items.push(SearchItem::Artist(artist));
-                                    }
-                                }
-                                "playlist" => {
-                                    if let Some(playlist) = parse_search_playlist_renderer(renderer) {
-                                        shelf_items.push(SearchItem::Playlist(playlist));
-                                    }
-                                }
-                                "video" => {
-                                    if let Some(track) = parse_search_track_renderer(renderer) {
-                                        shelf_items.push(SearchItem::Track(track));
-                                    }
-                                }
-                                "song" => {
-                                    if let Some(track) = parse_search_track_renderer(renderer) {
-                                        shelf_items.push(SearchItem::Track(track));
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+                let shelf_items = shelf["contents"]
+                    .as_array()
+                    .map(|items| parse_music_shelf_items(items))
+                    .unwrap_or_default();
 
                 if !shelf_items.is_empty() {
                     sections.push(SearchCategorySection {
@@ -1052,9 +1182,7 @@ fn do_search_categorized(input: String) -> FnResult<String> {
                 }
 
                 if continuation_token.is_none() {
-                    if let Some(cont) = shelf["continuations"][0]["nextContinuationData"]["continuation"].as_str() {
-                        continuation_token = Some(cont.to_string());
-                    }
+                    continuation_token = extract_continuation_token(shelf);
                 }
             }
             // 3. ItemSectionRenderer (Search Summary unfiltered items)
@@ -1096,6 +1224,10 @@ fn do_search_categorized(input: String) -> FnResult<String> {
                 }
             }
         }
+    }
+
+    if continuation_token.is_none() {
+        continuation_token = extract_continuation_token(section_list);
     }
 
     // Append aggregated itemSectionRenderer shelves if present
