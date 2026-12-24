@@ -123,6 +123,8 @@ pub struct CategorizedSearchResult {
 pub struct SearchQueryInput {
     pub query: String,
     pub filter: Option<String>, // "all", "songs", "albums", "artists", "playlists"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
