@@ -69,6 +69,12 @@ fn fetch_home_sections_cached(force: bool) -> Vec<ParsedHomeSection> {
                         && now.saturating_sub(cached.fetched_at_secs) < HOME_FEED_CACHE_TTL_SECS
                         && !cached.sections.is_empty()
                     {
+                        let _ = unsafe {
+                            host_log(format!(
+                                "[HOME] Cache hit: {} sections (fp={fingerprint})",
+                                cached.sections.len()
+                            ))
+                        };
                         return cached.sections;
                     }
                 }
@@ -76,10 +82,19 @@ fn fetch_home_sections_cached(force: bool) -> Vec<ParsedHomeSection> {
         }
     }
 
+    let _ = unsafe { host_log(format!("[HOME] Fetching FEmusic_home (fp={fingerprint})")) };
+
     let mut sections = Vec::new();
     let continuation = match browse_innertube("FEmusic_home", None, None) {
         Ok(json) => {
             let (page1, next) = parse_home_page(&json);
+            let _ = unsafe {
+                host_log(format!(
+                    "[HOME] Page 1 parsed {} sections (has_continuation={})",
+                    page1.len(),
+                    next.is_some()
+                ))
+            };
             sections.extend(page1);
             next
         }
@@ -94,12 +109,16 @@ fn fetch_home_sections_cached(force: bool) -> Vec<ParsedHomeSection> {
         if let Some(token) = continuation {
             if let Ok(json) = browse_innertube_continuation(&token) {
                 let (page2, _) = parse_home_page(&json);
+                let _ = unsafe {
+                    host_log(format!("[HOME] Page 2 continuation parsed {} sections", page2.len()))
+                };
                 sections.extend(page2);
             }
         }
     }
 
     let deduped = dedup_and_cap_sections(sections);
+    let _ = unsafe { host_log(format!("[HOME] Returning {} deduped sections", deduped.len())) };
     if !deduped.is_empty() {
         let payload = CachedHomeFeed {
             fetched_at_secs: now,

@@ -42,6 +42,16 @@ pub(crate) fn browse_innertube(browse_id: &str, params: Option<&str>, gl: Option
         Some(auth_headers),
         Some(body.to_string()),
     )?;
+    if browse_id == "FEmusic_home" {
+        let _ = unsafe {
+            host_log(format!(
+                "[HOME] browse_innertube(FEmusic_home) status={} auth={} body_len={}",
+                res.status,
+                used_auth,
+                res.body.len()
+            ))
+        };
+    }
     if used_auth && res.status == 401 {
         let _ = unsafe { host_log("[AUTH] browse returned 401 — falling back to anonymous visitorData".to_string()) };
         let anon_res = do_http(
