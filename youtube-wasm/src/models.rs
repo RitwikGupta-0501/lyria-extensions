@@ -50,6 +50,14 @@ pub struct ProviderModule {
     pub id: String,
     pub name: String,
     pub layout: String,
+    #[serde(default = "default_surface")]
+    pub surface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+}
+
+fn default_surface() -> String {
+    "explore".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

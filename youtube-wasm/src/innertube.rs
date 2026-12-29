@@ -9,19 +9,19 @@ use crate::cipher::{
 };
 
 pub struct YtClient {
-    name: &'static str,
-    version: &'static str,
-    client_id: &'static str,
-    user_agent: &'static str,
-    needs_potoken: bool,
-    needs_sts: bool,
-    include_ua_in_context: bool,
-    is_embedded: bool,
-    os_name: Option<&'static str>,
-    os_version: Option<&'static str>,
-    device_make: Option<&'static str>,
-    device_model: Option<&'static str>,
-    android_sdk_version: Option<&'static str>,
+    pub(crate) name: &'static str,
+    pub(crate) version: &'static str,
+    pub(crate) client_id: &'static str,
+    pub(crate) user_agent: &'static str,
+    pub(crate) needs_potoken: bool,
+    pub(crate) needs_sts: bool,
+    pub(crate) include_ua_in_context: bool,
+    pub(crate) is_embedded: bool,
+    pub(crate) os_name: Option<&'static str>,
+    pub(crate) os_version: Option<&'static str>,
+    pub(crate) device_make: Option<&'static str>,
+    pub(crate) device_model: Option<&'static str>,
+    pub(crate) android_sdk_version: Option<&'static str>,
 }
 
 
