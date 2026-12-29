@@ -4,6 +4,7 @@ pub mod botguard;
 pub mod cipher;
 pub mod innertube;
 pub mod explore;
+pub mod home;
 
 use extism_pdk::*;
 use models::*;

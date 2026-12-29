@@ -4,7 +4,7 @@ use crate::models::*;
 use crate::host::{do_http, host_log};
 use crate::botguard::get_visitor_data;
 
-fn browse_innertube(browse_id: &str, params: Option<&str>, gl: Option<&str>) -> FnResult<serde_json::Value> {
+pub(crate) fn browse_innertube(browse_id: &str, params: Option<&str>, gl: Option<&str>) -> FnResult<serde_json::Value> {
     let vd = get_visitor_data().unwrap_or_default();
     let country = gl.unwrap_or("US");
     let mut body = serde_json::json!({
@@ -826,7 +826,7 @@ pub fn search_impl(input: String) -> FnResult<String> {
     do_search(input)
 }
 
-fn parse_duration_ms(text: &str) -> Option<u64> {
+pub(crate) fn parse_duration_ms(text: &str) -> Option<u64> {
     let parts: Vec<&str> = text.split(':').collect();
     if parts.len() == 2 {
         let mins = parts[0].trim().parse::<u64>().ok()?;
@@ -1599,33 +1599,44 @@ fn parse_search_playlist_renderer(renderer: &serde_json::Value) -> Option<Playli
 
 
 pub fn get_modules_impl() -> FnResult<String> {
-    let mods = vec![
+    let mut mods = vec![
         ProviderModule {
             id: "spotlight".to_string(),
             name: "Featured Spotlight".to_string(),
             layout: "banner".to_string(),
+            surface: "explore".to_string(),
+            subtitle: None,
         },
         ProviderModule {
             id: "categories".to_string(),
             name: "Browse Categories".to_string(),
             layout: "grid4".to_string(),
+            surface: "explore".to_string(),
+            subtitle: None,
         },
         ProviderModule {
             id: "trending".to_string(),
             name: "Top Global Tracks".to_string(),
             layout: "ledger".to_string(),
+            surface: "explore".to_string(),
+            subtitle: None,
         },
         ProviderModule {
             id: "new_releases".to_string(),
             name: "New Releases".to_string(),
             layout: "grid2x2".to_string(),
+            surface: "explore".to_string(),
+            subtitle: None,
         },
         ProviderModule {
             id: "trending_albums".to_string(),
             name: "Trending Albums".to_string(),
             layout: "carousel".to_string(),
+            surface: "explore".to_string(),
+            subtitle: None,
         },
     ];
+    mods.extend(crate::home::get_home_modules());
     Ok(serde_json::to_string(&mods)?)
 }
 
@@ -1847,6 +1858,9 @@ pub fn fetch_module_impl(input: String) -> FnResult<String> {
                 }
                 Err(_) => Vec::new(),
             }
+        }
+        m if m.starts_with("home:") => {
+            crate::home::fetch_home_module(m)
         }
         m if m.starts_with("FEmusic_moods_and_genres_category") || m.contains(":") => {
             let parts: Vec<&str> = m.splitn(2, ":").collect();
