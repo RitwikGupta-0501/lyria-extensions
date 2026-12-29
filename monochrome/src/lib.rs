@@ -118,8 +118,40 @@ fn execute_http_get(url: &str) -> Result<String, String> {
 
 // ── Exported PDK Functions ──────────────────────────────────────────────────
 
+pub fn is_unknown_artist(artist: &str) -> bool {
+    let trimmed = artist.trim();
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("unknown artist")
+        || trimmed.eq_ignore_ascii_case("unknown")
+}
+
+pub fn sanitize_search_query(query: &str) -> String {
+    let trimmed = query.trim();
+    let lower = trimmed.to_lowercase();
+    for suffix in &[" unknown artist", " unknown"] {
+        if lower.ends_with(suffix) {
+            let cut_len = trimmed.len() - suffix.len();
+            let cleaned = trimmed[..cut_len].trim();
+            if !cleaned.is_empty() {
+                return cleaned.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+pub fn build_auto_search_string(title: &str, artist: &str) -> String {
+    let clean_title = title.trim();
+    if is_unknown_artist(artist) {
+        clean_title.to_string()
+    } else {
+        format!("{} {}", clean_title, artist.trim())
+    }
+}
+
 fn search_candidates_internal(query: &str) -> Result<Vec<DownloadCandidateItem>, String> {
-    let encoded_query = urlencoding::encode(query.trim());
+    let sanitized_query = sanitize_search_query(query);
+    let encoded_query = urlencoding::encode(sanitized_query.trim());
     let url = format!(
         "https://tracks.monochrome.st/search/tracks?q={}&limit=10",
         encoded_query
@@ -192,13 +224,19 @@ pub fn resolve_download(Json(input): Json<DownloadQueryInput>) -> FnResult<Json<
     }
 
     // 2. AUTO PATH: query API, pick closest duration match
-    let search_str = format!("{} {}", input.title, input.artist);
+    // When artist is unknown or generic ("Unknown Artist", "unknown"), search solely by song title
+    let search_str = build_auto_search_string(&input.title, &input.artist);
     let candidates = search_candidates_internal(&search_str)
         .map_err(|e| WithReturnCode::from(extism_pdk::Error::msg(e)))?;
 
     if candidates.is_empty() {
+        let descriptor = if is_unknown_artist(&input.artist) {
+            format!("'{}'", input.title)
+        } else {
+            format!("'{} - {}'", input.artist, input.title)
+        };
         return Err(WithReturnCode::from(extism_pdk::Error::msg(
-            format!("No playable tracks found for '{} - {}'", input.artist, input.title)
+            format!("No playable tracks found for {}", descriptor)
         )));
     }
 
@@ -228,4 +266,41 @@ pub fn resolve_download(Json(input): Json<DownloadQueryInput>) -> FnResult<Json<
         cover_art_url: best.artwork_url,
         lyrics_lrc: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_unknown_artist() {
+        assert!(is_unknown_artist(""));
+        assert!(is_unknown_artist("   "));
+        assert!(is_unknown_artist("Unknown Artist"));
+        assert!(is_unknown_artist("unknown artist"));
+        assert!(is_unknown_artist("Unknown"));
+        assert!(is_unknown_artist("unknown"));
+        assert!(is_unknown_artist(" UNKNOWN ARTIST "));
+        assert!(!is_unknown_artist("Queen"));
+        assert!(!is_unknown_artist("The Unknown"));
+    }
+
+    #[test]
+    fn test_sanitize_search_query() {
+        assert_eq!(sanitize_search_query("Bohemian Rhapsody Unknown Artist"), "Bohemian Rhapsody");
+        assert_eq!(sanitize_search_query("Bohemian Rhapsody unknown artist"), "Bohemian Rhapsody");
+        assert_eq!(sanitize_search_query("Bohemian Rhapsody unknown"), "Bohemian Rhapsody");
+        assert_eq!(sanitize_search_query("Bohemian Rhapsody Unknown"), "Bohemian Rhapsody");
+        assert_eq!(sanitize_search_query("Bohemian Rhapsody Queen"), "Bohemian Rhapsody Queen");
+        assert_eq!(sanitize_search_query("Unknown Artist"), "Unknown Artist"); // when whole string is unknown artist, don't empty it
+    }
+
+    #[test]
+    fn test_build_auto_search_string() {
+        assert_eq!(build_auto_search_string("Bohemian Rhapsody", "Queen"), "Bohemian Rhapsody Queen");
+        assert_eq!(build_auto_search_string("Bohemian Rhapsody", "Unknown Artist"), "Bohemian Rhapsody");
+        assert_eq!(build_auto_search_string("Bohemian Rhapsody", "unknown"), "Bohemian Rhapsody");
+        assert_eq!(build_auto_search_string("Bohemian Rhapsody", ""), "Bohemian Rhapsody");
+        assert_eq!(build_auto_search_string("Bohemian Rhapsody", "   "), "Bohemian Rhapsody");
+    }
 }
