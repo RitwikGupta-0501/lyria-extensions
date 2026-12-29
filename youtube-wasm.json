@@ -2,7 +2,7 @@
   "id": "youtube-wasm",
   "name": "YouTube (WASM Sandbox)",
   "author": "Echo Team",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "main": "youtube-wasm.wasm",
   "capabilities": [
     "search",
@@ -17,5 +17,36 @@
   ],
   "priority": 5,
   "icon": "lucide:box",
-  "description": "Stream and search audio, browse charts, and resolve tracks via YouTube Music."
+  "description": "Stream and search audio, browse charts, and resolve tracks via YouTube Music.",
+  "auth": {
+    "login_url": "https://music.youtube.com/",
+    "cookie_domains": [".youtube.com", ".google.com"],
+    "required_cookies": ["SAPISID"],
+    "target_config_key": "ytm_cookie"
+  },
+  "settings_schema": [
+    {
+      "key": "ytm_cookie",
+      "label": "YouTube Music Cookie (Optional)",
+      "description": "Paste your music.youtube.com Cookie header (containing SAPISID) to unlock personalized Home shelves like Listen Again and Mixes. Leave empty for anonymous browsing.",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "ytm_auth_user",
+      "label": "Account Index (X-Goog-AuthUser)",
+      "description": "Usually 0 for your primary Google account.",
+      "type": "text",
+      "required": false,
+      "default_value": "0"
+    },
+    {
+      "key": "ytm_country",
+      "label": "Region Code (gl)",
+      "description": "Two-letter country code (e.g. US, IN, GB).",
+      "type": "text",
+      "required": false,
+      "default_value": "US"
+    }
+  ]
 }

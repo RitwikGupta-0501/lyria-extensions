@@ -6,7 +6,9 @@ use crate::botguard::get_visitor_data;
 
 pub(crate) fn browse_innertube(browse_id: &str, params: Option<&str>, gl: Option<&str>) -> FnResult<serde_json::Value> {
     let vd = get_visitor_data().unwrap_or_default();
-    let country = gl.unwrap_or("US");
+    let country = gl
+        .map(|s| s.to_string())
+        .unwrap_or_else(crate::auth::configured_country);
     let mut body = serde_json::json!({
         "context": {
             "client": {
@@ -24,14 +26,32 @@ pub(crate) fn browse_innertube(browse_id: &str, params: Option<&str>, gl: Option
         body["params"] = serde_json::json!(p);
     }
 
-    let mut headers = HashMap::new();
-    headers.insert("Content-Type".to_string(), "application/json".to_string());
-    headers.insert("User-Agent".to_string(), "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0".to_string());
-    headers.insert("X-YouTube-Client-Name".to_string(), "67".to_string());
-    headers.insert("X-YouTube-Client-Version".to_string(), "1.20260114.03.00".to_string());
-    headers.insert("X-Goog-Visitor-Id".to_string(), vd);
+    let mut base_headers = HashMap::new();
+    base_headers.insert("Content-Type".to_string(), "application/json".to_string());
+    base_headers.insert("User-Agent".to_string(), "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0".to_string());
+    base_headers.insert("X-YouTube-Client-Name".to_string(), "67".to_string());
+    base_headers.insert("X-YouTube-Client-Version".to_string(), "1.20260114.03.00".to_string());
+    base_headers.insert("X-Goog-Visitor-Id".to_string(), vd);
 
-    let res = do_http("POST", "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", Some(headers), Some(body.to_string()))?;
+    let mut auth_headers = base_headers.clone();
+    let used_auth = crate::auth::apply_auth_headers(&mut auth_headers);
+
+    let res = do_http(
+        "POST",
+        "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+        Some(auth_headers),
+        Some(body.to_string()),
+    )?;
+    if used_auth && res.status == 401 {
+        let _ = unsafe { host_log("[AUTH] browse returned 401 — falling back to anonymous visitorData".to_string()) };
+        let anon_res = do_http(
+            "POST",
+            "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            Some(base_headers),
+            Some(body.to_string()),
+        )?;
+        return Ok(serde_json::from_str(&anon_res.body).unwrap_or_default());
+    }
     Ok(serde_json::from_str(&res.body).unwrap_or_default())
 }
 
