@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod models;
 pub mod host;
 pub mod botguard;
@@ -63,6 +64,11 @@ pub fn get_related(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn get_radio(input: String) -> FnResult<String> {
     explore::get_radio_impl(&input)
+}
+
+#[plugin_fn]
+pub fn get_account_info() -> FnResult<String> {
+    auth::get_account_info_impl()
 }
 
 #[plugin_fn]

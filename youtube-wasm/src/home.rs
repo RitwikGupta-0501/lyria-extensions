@@ -23,6 +23,8 @@ struct ParsedHomeSection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedHomeFeed {
     fetched_at_secs: u64,
+    #[serde(default)]
+    auth_fingerprint: String,
     sections: Vec<ParsedHomeSection>,
 }
 
@@ -57,12 +59,14 @@ pub fn fetch_home_module(module_id: &str) -> Vec<ModuleItem> {
 
 fn fetch_home_sections_cached(force: bool) -> Vec<ParsedHomeSection> {
     let now = get_unix_timestamp();
+    let fingerprint = crate::auth::auth_fingerprint();
 
     if !force {
         if let Ok(raw) = get_storage(HOME_FEED_CACHE_KEY) {
             if !raw.is_empty() {
                 if let Ok(cached) = serde_json::from_str::<CachedHomeFeed>(&raw) {
-                    if now.saturating_sub(cached.fetched_at_secs) < HOME_FEED_CACHE_TTL_SECS
+                    if cached.auth_fingerprint == fingerprint
+                        && now.saturating_sub(cached.fetched_at_secs) < HOME_FEED_CACHE_TTL_SECS
                         && !cached.sections.is_empty()
                     {
                         return cached.sections;
@@ -99,6 +103,7 @@ fn fetch_home_sections_cached(force: bool) -> Vec<ParsedHomeSection> {
     if !deduped.is_empty() {
         let payload = CachedHomeFeed {
             fetched_at_secs: now,
+            auth_fingerprint: fingerprint,
             sections: deduped.clone(),
         };
         if let Ok(json_str) = serde_json::to_string(&payload) {
@@ -115,7 +120,7 @@ fn browse_innertube_continuation(token: &str) -> extism_pdk::FnResult<serde_json
             "client": {
                 "clientName": "WEB_REMIX",
                 "clientVersion": "1.20260114.03.00",
-                "gl": "US",
+                "gl": crate::auth::configured_country(),
                 "hl": "en",
                 "visitorData": vd
             }
@@ -133,6 +138,7 @@ fn browse_innertube_continuation(token: &str) -> extism_pdk::FnResult<serde_json
     headers.insert("X-YouTube-Client-Name".to_string(), "67".to_string());
     headers.insert("X-YouTube-Client-Version".to_string(), "1.20260114.03.00".to_string());
     headers.insert("X-Goog-Visitor-Id".to_string(), vd);
+    let _ = crate::auth::apply_auth_headers(&mut headers);
 
     let url = format!(
         "https://music.youtube.com/youtubei/v1/browse?ctoken={}&continuation={}&type=next&prettyPrint=false",
